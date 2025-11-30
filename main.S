@@ -23,12 +23,6 @@ _start:
 main:
 	enter 0, 0
 
-	; TODO rm
-	mov rax, 1934801
-	push rax
-	call print_int
-	jmp exit
-
 .loop:
 	; read input
 	push qword 0	; allocate return value
@@ -148,6 +142,8 @@ move_cursor_to:	; move_cursor_to(long x, long y)
 
 print_int:	; print_int(int v)
 	; The algo will produce the digits in reverse order. Therefore we need a buffer.
+	enter 0, 0
+
 	mov eax, [rbp+16]
 	mov rcx, 0
 .loop:
@@ -162,10 +158,10 @@ print_int:	; print_int(int v)
 
 	; reverse the buffer
 	mov rsi, print_int_buf
-	lea rdi, [rcx + print_int_buf.end - 1]
+	lea rdi, [rcx + print_int_buf - 1]
 .reverse_loop:
 	cmp rsi, rdi
-	jle .print_buf
+	jge .print_buf
 	mov al, [rsi]
 	mov bl, [rdi]
 	mov [rdi], al
