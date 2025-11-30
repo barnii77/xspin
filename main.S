@@ -39,13 +39,16 @@ main:
 	mov [player_x], rax
 .check_right:
 	cmp rax, 'd'
-	jne .clear_term
+	jne .check_q
 .move_right:
 	mov rax, [player_x]
 	cmp rax, WIDTH-1
 	je .clear_term
 	add rax, 1
 	mov [player_x], rax
+.check_q:
+	cmp rax, 'q'
+	je exit
 
 .clear_term:
 	mov rax, clear_screen_seq.len
@@ -81,7 +84,6 @@ main:
 
 .check_game_over:
 	; TODO
-	jmp .loop
 
 .wait_delta_time:
 	; move cursor outside of the screen so it does not annoy
@@ -91,7 +93,14 @@ main:
 	push rax
 	call move_cursor_to
 	add rsp, 16
-	; TODO wait 0.05 seconds
+
+	; wait 0.05 seconds
+	mov rax, 35	; nanosleep syscall
+	mov rdi, nanosleep_timespec
+	mov rsi, 0	; null (we don't care about remaining time)
+	syscall
+
+	jmp .loop
 
 .over:
 	leave
@@ -340,6 +349,7 @@ next_char_buf: db 0
 player_x: dq 10
 player_y: dq 9
 
+
 section .rodata
 clear_screen_seq: db 0x1b, "[2J"
 .len: equ $ - clear_screen_seq
@@ -351,6 +361,7 @@ move_cursor_seq_end: db "H"
 .len: equ $ - move_cursor_seq_end
 player_char: db "^"
 .len: equ $ - player_char
+nanosleep_timespec: dq 0, 10000000
 
 
 align 8
