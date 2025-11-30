@@ -30,22 +30,22 @@ main:
 	mov rax, [rsp]
 	add rsp, 8
 	cmp rax, 'a'
-	je .move_left
+	jne .check_right
 .move_left:
 	mov rax, [player_x]
 	cmp rax, 0
 	je .clear_term
 	sub rax, 1
 	mov [player_x], rax
+.check_right:
+	cmp rax, 'd'
+	jne .clear_term
 .move_right:
 	mov rax, [player_x]
 	cmp rax, WIDTH-1
 	je .clear_term
 	add rax, 1
 	mov [player_x], rax
-
-	; TODO rm
-	jmp .draw_player
 
 .clear_term:
 	mov rax, clear_screen_seq.len
@@ -194,7 +194,7 @@ read_input_char:	; char read_input_char(void)
 	je .char_read
 	; no input available
 	cmp rax, 0
-	je .no_char_read
+	jl .no_char_read
 	; error
 	jmp exit_error
 
