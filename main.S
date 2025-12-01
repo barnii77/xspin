@@ -11,6 +11,7 @@
 
 %define WIDTH 21
 %define HEIGHT 10
+%define OUT_OF_BOUNDS -1
 
 
 _start:
@@ -34,7 +35,7 @@ main:
 .move_left:
 	mov rax, [player_x]
 	cmp rax, 0
-	je .clear_term
+	je .projectiles_tick
 	sub rax, 1
 	mov [player_x], rax
 .check_right:
@@ -43,12 +44,93 @@ main:
 .move_right:
 	mov rax, [player_x]
 	cmp rax, WIDTH-1
-	je .clear_term
+	je .projectiles_tick
 	add rax, 1
 	mov [player_x], rax
 .check_q:
 	cmp rax, 'q'
 	je exit
+.check_shoot:
+	cmp rax, ' '
+	jne .projectiles_tick
+	mov rax, [player_y]
+	dec rax
+	push rax
+	mov rax, [player_x]
+	push rax
+	call spawn_projectile
+	add rsp, 16
+
+.projectiles_tick:
+	xor rcx, rcx
+.projectiles_tick_loop:
+	cmp rcx, projectile_positions.len
+	jge .entities_tick
+	mov rax, [projectile_positions+8+rcx*2]
+	cmp rax, OUT_OF_BOUNDS
+	je .continue
+	mov rbx, [projectile_vel_y+rcx]
+	add rax, rbx
+	cmp rax, HEIGHT
+	jle .apply_vel
+	; despawn
+	mov rax, OUT_OF_BOUNDS
+	mov [projectile_positions+rcx*2], rax
+	; fallthrough
+.apply_vel:
+	mov [projectile_positions+8+rcx*2], rax
+.continue:
+	add rcx, 8
+	jmp .projectiles_tick_loop
+
+.entities_tick:
+	mov rsi, entity_positions
+.entities_tick_loop:
+	cmp rsi, entity_positions.end
+	jge .clear_term
+
+	; check if entity should shoot
+	mov rax, [tick_counter]
+	mov rbx, rsi
+	shr rbx, 4	; rbx = index of entity
+	add rax, rbx
+	test rax, 0x7	; every 8 ticks
+	jnz .entities_tick_loop_handle_die
+	cmp rsi, player_x	; this logic does not apply to player (but to all enemies)
+	je .entities_tick_loop_handle_die
+	; spawn a shot
+	push rsi
+	mov rax, [rsi+8]
+	push rax
+	mov rax, [rsi]
+	push rax
+	call spawn_projectile
+	add rsp, 16
+	pop rsi
+
+.entities_tick_loop_handle_die:
+	push rsi	; preserve (caller-saved)
+
+	mov rax, [rsi+8]
+	push rax
+	mov rax, [rsi]
+	push rax
+	push rax	; make space for return value
+	call check_projectile_collisions
+	mov rax, [rsp]
+	add rsp, 24
+
+	pop rsi
+
+	cmp rax, 0
+	je .entity_collision_resolved
+	; handle collision (kill)
+	mov rax, OUT_OF_BOUNDS
+	mov [rsi], rax
+	mov [rsi+8], rax
+.entity_collision_resolved:
+	add rsi, 16
+	jmp .entities_tick_loop
 
 .clear_term:
 	mov rax, clear_screen_seq.len
@@ -73,17 +155,106 @@ main:
 	call output
 	add rsp, 16
 
-.draw_player_projectiles:
-	; TODO
-
 .draw_enemies:
-	; TODO
+	mov rsi, enemy_positions
+.draw_enemies_loop:
+	mov rax, [rsi]
+	cmp rax, OUT_OF_BOUNDS
+	je .skip_render
+	mov rax, [rsi+8]
+	cmp rax, OUT_OF_BOUNDS
+	je .skip_render
 
-.draw_enemy_projectiles:
-	; TODO
+	push rsi	; preserve (caller-saved)
+
+	push rax
+	mov rax, [rsi]
+	cmp rax, OUT_OF_BOUNDS
+	push rax
+	call move_cursor_to
+	add rsp, 16
+
+	mov rax, enemy_char.len
+	push rax
+	mov rax, enemy_char
+	push rax
+	call output
+	add rsp, 16
+
+	pop rsi
+
+.skip_render:
+	add rsi, 16
+	cmp rsi, enemy_positions.end
+	jl .draw_enemies_loop
+
+.draw_projectiles:
+	mov rsi, projectile_positions
+.draw_projectiles_loop:
+	cmp rsi, projectile_positions.end
+	jge .check_game_over
+
+	push rsi
+
+	mov rax, [rsi]
+	cmp rax, OUT_OF_BOUNDS
+	je .skip_render_projectile
+	mov rax, [rsi+8]
+	cmp rax, OUT_OF_BOUNDS
+	je .skip_render_projectile
+	push rax
+	mov rax, [rsi]
+	push rax
+	call move_cursor_to
+	add rsp, 16
+
+	mov rax, projectile_char.len
+	push rax
+	mov rax, projectile_char
+	push rax
+	call output
+	add rsp, 16
+
+	pop rsi
+
+.skip_render_projectile:
+	add rsi, 16
+	jmp .draw_projectiles_loop
 
 .check_game_over:
-	; TODO
+	mov rax, [player_x]
+	cmp rax, OUT_OF_BOUNDS
+	je .player_dead
+	mov rax, [player_y]
+	cmp rax, OUT_OF_BOUNDS
+	je .player_dead
+
+	; check winning conditions (no enemies)
+	mov rsi, enemy_positions
+.check_all_enemies_dead_loop:
+	cmp rsi, enemy_positions.end
+	jge .no_enemies_alive
+	mov rax, [rsi]
+	cmp rax, OUT_OF_BOUNDS
+	jne .wait_delta_time	; alive enemy found
+	add rsi, 8
+	jmp .check_all_enemies_dead_loop
+.no_enemies_alive:
+	; player won
+	mov rax, game_won.len
+	push rax
+	mov rax, game_won
+	push rax
+	call output
+	jmp exit
+
+.player_dead:
+	mov rax, game_over.len
+	push rax
+	mov rax, game_over
+	push rax
+	call output
+	jmp exit
 
 .wait_delta_time:
 	; move cursor outside of the screen so it does not annoy
@@ -100,9 +271,81 @@ main:
 	mov rsi, 0	; null (we don't care about remaining time)
 	syscall
 
+.enter_next_iter:
+	mov rax, [tick_counter]
+	inc rax
+	mov [tick_counter], rax
+
 	jmp .loop
 
 .over:
+	leave
+	ret
+
+
+check_projectile_collisions:	; long check_projectile_collisions(long x, long y)
+	enter 0, 0
+	xor rax, rax
+	mov [rbp+16], rax	; zero out return value initially (no collision)
+	mov rax, [rbp+24]
+	mov rbx, [rbp+32]
+	mov rsi, projectile_positions
+.loop:
+	cmp rsi, projectile_positions.end
+	jge .done
+	mov rcx, [rsi]		; projectile x
+	mov rdx, [rsi+8]	; projectile y
+	cmp rax, rcx
+	jne .continue
+	cmp rbx, rdx
+	jne .continue
+	; collision
+	mov rax, 1	; true
+	mov [rbp+16], rax
+	jmp .done
+.continue:
+	add rsi, 16
+.done:
+	leave
+	ret
+
+
+spawn_projectile:	; spawn_projectile(long x, long y)
+	enter 0, 0
+	push rax	; make space for return value
+	call find_empty_projectile_ptr
+	mov rdi, [rsp]
+	mov rax, [rbp+16]
+	mov [rdi], rax
+	mov rax, [rbp+24]
+	mov [rdi+8], rax
+	leave
+	ret
+
+
+find_empty_projectile_ptr:	; long find_empty_projectile_index(void)
+	enter 0, 0
+	mov rsi, projectile_positions
+	mov rax, 0x7FFFFFFFFFFFFFFF	; this number is chosen to deliberately cause a segfault if this index is ever accessed (i.e. if we ever run out of space)
+	mov [rbp+16], rax
+.loop:
+	cmp rsi, projectile_positions.end
+	jge .done
+	mov rax, [rsi]
+	cmp rax, OUT_OF_BOUNDS
+	jne .continue
+	; found
+	mov rax, [rsi+8]
+	cmp rax, OUT_OF_BOUNDS
+	jne exit_error	; failed assertion (if x is out of bounds, y must be too, and vice versa)
+	mov [rbp+16], rsi
+	jmp .done
+.continue:
+	mov rax, [rsi+8]
+	cmp rax, OUT_OF_BOUNDS
+	je exit_error	; failed assertion (if x is in bounds, y must be too, and vice versa)
+	add rsi, 16
+.done:
 	leave
 	ret
 
@@ -346,8 +589,23 @@ exit_error:
 
 section .data
 next_char_buf: db 0
+align 8
+tick_counter: dq 0
+; NOTE: these belong together and must be directly adjacent in memory so the player can be treated like enemies using entity_positions
+align 8
+entity_positions:
 player_x: dq 10
 player_y: dq 9
+enemy_positions: dq 1,0, 5,0, 9,0, 13,0, 17,0
+.end:
+entity_positions.end:
+align 8
+projectile_positions: times 2*100 dq OUT_OF_BOUNDS
+.len: equ $ - projectile_positions
+.end:
+align 8
+projectile_vel_y: times 100 dq OUT_OF_BOUNDS
+.end:
 
 
 section .rodata
@@ -361,13 +619,24 @@ move_cursor_seq_end: db "H"
 .len: equ $ - move_cursor_seq_end
 player_char: db "^"
 .len: equ $ - player_char
-nanosleep_timespec: dq 0, 10000000
+enemy_char: db "&"
+.len: equ $ - enemy_char
+projectile_char: db "*"
+.len: equ $ - projectile_char
+align 8
+nanosleep_timespec: dq 0, 20000000
+game_over: db "Game Over!", 0
+.len: equ $ - game_over
+game_won: db "You Won!", 0
+.len: equ $ - game_won
 
 
 align 8
 section .bss
 kernel_termios_struct_tmp: resb 36
+align 8
 kernel_termios_struct_orig: resb 36
+align 8
 print_int_buf: resb 18
 .end:
 .len: equ $ - print_int_buf
