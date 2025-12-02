@@ -10,7 +10,7 @@
 
 
 %define WIDTH 21
-%define HEIGHT 10
+%define HEIGHT 11
 %define OUT_OF_BOUNDS -1
 
 
@@ -53,18 +53,20 @@ main:
 .check_shoot:
 	cmp rax, ' '
 	jne .projectiles_tick
+	mov rax, -1	; y velocity (up)
+	push rax
 	mov rax, [player_y]
 	dec rax
 	push rax
 	mov rax, [player_x]
 	push rax
 	call spawn_projectile
-	add rsp, 16
+	add rsp, 24
 
 .projectiles_tick:
 	xor rcx, rcx
 .projectiles_tick_loop:
-	cmp rcx, projectile_positions.len
+	cmp rcx, projectile_positions.len_half
 	jge .entities_tick
 	mov rax, [projectile_positions+8+rcx*2]
 	cmp rax, OUT_OF_BOUNDS
@@ -72,8 +74,11 @@ main:
 	mov rbx, [projectile_vel_y+rcx]
 	add rax, rbx
 	cmp rax, HEIGHT
-	jle .apply_vel
-	; despawn
+	jge .despawn
+	cmp rax, 0
+	jge .apply_vel
+	; else despawn
+.despawn:
 	mov rax, OUT_OF_BOUNDS
 	mov [projectile_positions+rcx*2], rax
 	; fallthrough
@@ -100,12 +105,15 @@ main:
 	je .entities_tick_loop_handle_die
 	; spawn a shot
 	push rsi
+	mov rax, 1	; y velocity (down)
+	push rax
 	mov rax, [rsi+8]
+	add rax, 1
 	push rax
 	mov rax, [rsi]
 	push rax
 	call spawn_projectile
-	add rsp, 16
+	add rsp, 24
 	pop rsi
 
 .entities_tick_loop_handle_die:
@@ -133,12 +141,7 @@ main:
 	jmp .entities_tick_loop
 
 .clear_term:
-	mov rax, clear_screen_seq.len
-	push rax
-	mov rax, clear_screen_seq
-	push rax
-	call output
-	add rsp, 16
+	call clear_screen
 
 .draw_player:
 	mov rax, [player_y]
@@ -241,6 +244,7 @@ main:
 	jmp .check_all_enemies_dead_loop
 .no_enemies_alive:
 	; player won
+	call clear_screen
 	mov rax, game_won.len
 	push rax
 	mov rax, game_won
@@ -249,6 +253,7 @@ main:
 	jmp exit
 
 .player_dead:
+	call clear_screen
 	mov rax, game_over.len
 	push rax
 	mov rax, game_over
@@ -310,15 +315,22 @@ check_projectile_collisions:	; long check_projectile_collisions(long x, long y)
 	ret
 
 
-spawn_projectile:	; spawn_projectile(long x, long y)
+spawn_projectile:	; spawn_projectile(long x, long y, long vy)
 	enter 0, 0
 	push rax	; make space for return value
 	call find_empty_projectile_ptr
-	mov rdi, [rsp]
+	mov rdi, [rsp]	; read return value
+	add rsp, 8	; pop return value from stack
 	mov rax, [rbp+16]
 	mov [rdi], rax
 	mov rax, [rbp+24]
 	mov [rdi+8], rax
+	; now store vy
+	mov rax, [rbp+32]
+	mov rcx, rdi
+	sub rcx, projectile_positions
+	shr rcx, 1	; 16 byte stride -> 8 byte stride
+	mov [rcx+projectile_vel_y], rax
 	leave
 	ret
 
@@ -326,25 +338,25 @@ spawn_projectile:	; spawn_projectile(long x, long y)
 find_empty_projectile_ptr:	; long find_empty_projectile_index(void)
 	enter 0, 0
 	mov rsi, projectile_positions
-	mov rax, 0x7FFFFFFFFFFFFFFF	; this number is chosen to deliberately cause a segfault if this index is ever accessed (i.e. if we ever run out of space)
+	mov rax, 0x8000000000000000	; this number is chosen to deliberately cause a segfault if this index is ever accessed (i.e. if we ever run out of space)
 	mov [rbp+16], rax
 .loop:
 	cmp rsi, projectile_positions.end
 	jge .done
 	mov rax, [rsi]
 	cmp rax, OUT_OF_BOUNDS
-	jne .continue
-	; found
+	je .found
+	mov rax, [rsi+8]
+	cmp rax, OUT_OF_BOUNDS
+	je exit_error	; failed assertion (if x is in bounds, y must be too, and vice versa)
+	add rsi, 16
+	jmp .loop
+.found:
 	mov rax, [rsi+8]
 	cmp rax, OUT_OF_BOUNDS
 	jne exit_error	; failed assertion (if x is out of bounds, y must be too, and vice versa)
 	mov [rbp+16], rsi
 	jmp .done
-.continue:
-	mov rax, [rsi+8]
-	cmp rax, OUT_OF_BOUNDS
-	je exit_error	; failed assertion (if x is in bounds, y must be too, and vice versa)
-	add rsi, 16
 .done:
 	leave
 	ret
@@ -459,6 +471,18 @@ read_input_char:	; char read_input_char(void)
 .char_read:
 	mov al, [next_char_buf]
 	mov [rbp+16], al
+	leave
+	ret
+
+
+clear_screen:	; clear_screen(void)
+	enter 0, 0
+	mov rax, clear_screen_seq.len
+	push rax
+	mov rax, clear_screen_seq
+	push rax
+	call output
+	add rsp, 16
 	leave
 	ret
 
@@ -600,11 +624,12 @@ enemy_positions: dq 1,0, 5,0, 9,0, 13,0, 17,0
 .end:
 entity_positions.end:
 align 8
-projectile_positions: times 2*100 dq OUT_OF_BOUNDS
+projectile_positions: times 2*400 dq OUT_OF_BOUNDS
 .len: equ $ - projectile_positions
 .end:
+.len_half: equ .len / 2
 align 8
-projectile_vel_y: times 100 dq OUT_OF_BOUNDS
+projectile_vel_y: times 400 dq OUT_OF_BOUNDS
 .end:
 
 
@@ -625,18 +650,16 @@ projectile_char: db "*"
 .len: equ $ - projectile_char
 align 8
 nanosleep_timespec: dq 0, 20000000
-game_over: db "Game Over!", 0
+game_over: db "Game Over!", 13, 10, 0
 .len: equ $ - game_over
-game_won: db "You Won!", 0
+game_won: db "You Won!", 13, 10, 0
 .len: equ $ - game_won
 
 
 align 8
 section .bss
-kernel_termios_struct_tmp: resb 36
-align 8
-kernel_termios_struct_orig: resb 36
-align 8
-print_int_buf: resb 18
+kernel_termios_struct_tmp: resb 40
+kernel_termios_struct_orig: resb 40
+print_int_buf: resb 24
 .end:
 .len: equ $ - print_int_buf
