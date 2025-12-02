@@ -250,6 +250,7 @@ main:
 	mov rax, game_won
 	push rax
 	call output
+	add rsp, 16
 	jmp exit
 
 .player_dead:
@@ -259,6 +260,7 @@ main:
 	mov rax, game_over
 	push rax
 	call output
+	add rsp, 16
 	jmp exit
 
 .wait_delta_time:
@@ -509,7 +511,7 @@ enable_raw_mode:
 	syscall
 
 	; preserve for restoring on exit
-	push 36	; sizeof(__kernel_termios)
+	push qword 36	; sizeof(__kernel_termios)
 	mov rax, kernel_termios_struct_tmp
 	push rax
 	mov rax, kernel_termios_struct_orig
