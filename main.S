@@ -66,6 +66,21 @@ main:
 .projectiles_tick:
 	xor rcx, rcx
 .projectiles_tick_loop:
+	; NOTE: until .continue_fr, this is just an assertion (useful for debugging)
+	cmp rcx, projectile_positions.len_half
+	jge .entities_tick
+	mov rax, [projectile_positions+rcx*2]
+	cmp rax, OUT_OF_BOUNDS
+	je .expect_y_oob
+	mov rax, [projectile_positions+8+rcx*2]
+	cmp rax, OUT_OF_BOUNDS
+	je exit_error
+	jmp .continue_fr
+.expect_y_oob:
+	mov rax, [projectile_positions+8+rcx*2]
+	cmp rax, OUT_OF_BOUNDS
+	jne exit_error
+.continue_fr:
 	cmp rcx, projectile_positions.len_half
 	jge .entities_tick
 	mov rax, [projectile_positions+8+rcx*2]
@@ -94,12 +109,16 @@ main:
 	cmp rsi, entity_positions.end
 	jge .clear_term
 
+	; check if entity is alive
+	mov rax, [rsi]
+	cmp rax, OUT_OF_BOUNDS
+	je .entity_collision_resolved
 	; check if entity should shoot
 	mov rax, [tick_counter]
 	mov rbx, rsi
 	shr rbx, 4	; rbx = index of entity
 	add rax, rbx
-	test rax, 0x7	; every 8 ticks
+	test rax, 0xF	; every 16 ticks
 	jnz .entities_tick_loop_handle_die
 	cmp rsi, player_x	; this logic does not apply to player (but to all enemies)
 	je .entities_tick_loop_handle_die
@@ -133,6 +152,7 @@ main:
 	cmp rax, 0
 	je .entity_collision_resolved
 	; handle collision (kill)
+.entity_dies:	; NOTE: this label is here for debugging
 	mov rax, OUT_OF_BOUNDS
 	mov [rsi], rax
 	mov [rsi+8], rax
@@ -296,6 +316,8 @@ check_projectile_collisions:	; long check_projectile_collisions(long x, long y)
 	mov [rbp+16], rax	; zero out return value initially (no collision)
 	mov rax, [rbp+24]
 	mov rbx, [rbp+32]
+	cmp rax, OUT_OF_BOUNDS
+	je .done
 	mov rsi, projectile_positions
 .loop:
 	cmp rsi, projectile_positions.end
@@ -651,10 +673,10 @@ enemy_char: db "&"
 projectile_char: db "*"
 .len: equ $ - projectile_char
 align 8
-nanosleep_timespec: dq 0, 20000000
-game_over: db "Game Over!", 13, 10, 0
+nanosleep_timespec: dq 0, 50000000
+game_over: db 13, "Game Over!", 13, 10, 0
 .len: equ $ - game_over
-game_won: db "You Won!", 13, 10, 0
+game_won: db 13, "You Won!", 13, 10, 0
 .len: equ $ - game_won
 
 
