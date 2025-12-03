@@ -127,7 +127,7 @@ main:
 	mov rax, 1	; y velocity (down)
 	push rax
 	mov rax, [rsi+8]
-	add rax, 1
+	inc rax
 	push rax
 	mov rax, [rsi]
 	push rax
@@ -334,6 +334,7 @@ check_projectile_collisions:	; long check_projectile_collisions(long x, long y)
 	jmp .done
 .continue:
 	add rsi, 16
+	jmp .loop
 .done:
 	leave
 	ret
